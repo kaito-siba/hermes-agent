@@ -780,22 +780,39 @@ class _CodexCompletionsAdapter:
                 timeout_timer.daemon = True
                 timeout_timer.start()
             _check_cancelled()
-            with self._client.responses.stream(**resp_kwargs) as stream:
-                for _event in stream:
+            try:
+                with self._client.responses.stream(**resp_kwargs) as stream:
+                    for _event in stream:
+                        _check_cancelled()
+                        _etype = getattr(_event, "type", "")
+                        if _etype == "response.output_item.done":
+                            _done = getattr(_event, "item", None)
+                            if _done is not None:
+                                collected_output_items.append(_done)
+                        elif "output_text.delta" in _etype:
+                            _delta = getattr(_event, "delta", "")
+                            if _delta:
+                                collected_text_deltas.append(_delta)
+                        elif "function_call" in _etype:
+                            has_function_calls = True
                     _check_cancelled()
-                    _etype = getattr(_event, "type", "")
-                    if _etype == "response.output_item.done":
-                        _done = getattr(_event, "item", None)
-                        if _done is not None:
-                            collected_output_items.append(_done)
-                    elif "output_text.delta" in _etype:
-                        _delta = getattr(_event, "delta", "")
-                        if _delta:
-                            collected_text_deltas.append(_delta)
-                    elif "function_call" in _etype:
-                        has_function_calls = True
-                _check_cancelled()
-                final = stream.get_final_response()
+                    final = stream.get_final_response()
+            except TypeError as _exc:
+                # The OpenAI SDK raises ``TypeError: 'NoneType' object is not
+                # iterable`` while parsing a Codex terminal response whose
+                # ``output`` is None — this can surface either while iterating
+                # the event stream or from get_final_response(). Recover by
+                # synthesizing an empty-output response so the backfill below
+                # rebuilds it from the items/text we already collected, instead
+                # of crashing the aux call (e.g. title generation). (#32883)
+                if "iterable" not in str(_exc):
+                    raise
+                logger.debug(
+                    "Codex auxiliary: Responses stream raised %r; synthesizing "
+                    "response from %d collected items / %d text deltas",
+                    _exc, len(collected_output_items), len(collected_text_deltas),
+                )
+                final = SimpleNamespace(output=[], usage=None)
 
             # Backfill empty output from collected stream events
             _output = getattr(final, "output", None)

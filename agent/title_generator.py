@@ -74,8 +74,7 @@ def generate_title(
     except Exception as e:
         # Log at WARNING so this shows up in agent.log without debug mode.
         # Full detail at debug level for operators who need the stack.
-        logger.warning("Title generation failed: %s", e)
-        logger.debug("Title generation traceback", exc_info=True)
+        logger.warning("Title generation failed: %s", e, exc_info=True)
         if failure_callback is not None:
             try:
                 failure_callback("title generation", e)

@@ -201,7 +201,16 @@ def _collect_image_b64(client: Any, *, prompt: str, size: str, quality: str) -> 
                 partial = getattr(event, "partial_image_b64", None)
                 if isinstance(partial, str) and partial:
                     image_b64 = partial
-        final = stream.get_final_response()
+        try:
+            final = stream.get_final_response()
+        except TypeError as _exc:
+            # get_final_response() raises ``TypeError: 'NoneType' object is not
+            # iterable`` when the codex backend sends a terminal response with
+            # ``output = None``. The streamed events above already captured
+            # image_b64, so fall through with no final-response sweep. (#32883)
+            if "iterable" not in str(_exc):
+                raise
+            final = None
 
     # Final-response sweep covers the case where the stream finished before
     # we observed the ``output_item.done`` event for the image call.

@@ -7244,6 +7244,51 @@ class AIAgent:
                     )
                     return self._run_codex_create_stream_fallback(api_kwargs, client=active_client)
                 raise
+            except TypeError as exc:
+                # The OpenAI SDK's Responses stream parser raises
+                # ``TypeError: 'NoneType' object is not iterable`` from
+                # get_final_response() when the chatgpt.com/backend-api/codex
+                # backend sends a terminal response with ``output = None`` after
+                # streaming reasoning/text. The empty-list backfill above never
+                # runs because the exception escapes get_final_response(), and
+                # run_agent then treats the TypeError as a non-retryable client
+                # error. Recover from the items/text we already collected, or
+                # fall back to a manual create(stream=True) parse. (#32883)
+                if "iterable" not in str(exc):
+                    raise
+                if collected_output_items:
+                    logger.debug(
+                        "Codex stream: get_final_response() raised %r; synthesizing "
+                        "final response from %d collected output items. %s",
+                        exc, len(collected_output_items), self._client_log_context(),
+                    )
+                    return SimpleNamespace(
+                        output=list(collected_output_items),
+                        status="completed",
+                    )
+                if self._codex_streamed_text_parts and not has_tool_calls:
+                    assembled = "".join(self._codex_streamed_text_parts)
+                    logger.debug(
+                        "Codex stream: get_final_response() raised %r; synthesizing "
+                        "final response from %d text deltas (%d chars). %s",
+                        exc, len(self._codex_streamed_text_parts), len(assembled),
+                        self._client_log_context(),
+                    )
+                    return SimpleNamespace(
+                        output=[SimpleNamespace(
+                            type="message",
+                            role="assistant",
+                            status="completed",
+                            content=[SimpleNamespace(type="output_text", text=assembled)],
+                        )],
+                        status="completed",
+                    )
+                logger.debug(
+                    "Codex stream: get_final_response() raised %r with no collected "
+                    "output; falling back to create(stream=True). %s",
+                    exc, self._client_log_context(),
+                )
+                return self._run_codex_create_stream_fallback(api_kwargs, client=active_client)
 
     def _run_codex_create_stream_fallback(self, api_kwargs: dict, client: Any = None):
         """Fallback path for stream completion edge cases on Codex-style Responses backends."""
